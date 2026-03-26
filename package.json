@@ -1,0 +1,18 @@
+{
+  "name": "conversor-realm",
+  "version": "2.0.0",
+  "description": "Exporta todas as collections de um banco Realm para XLSX (uma aba por collection)",
+  "main": "index.js",
+  "scripts": {
+    "start": "node index.js",
+    "dev": "node --watch index.js"
+  },
+  "keywords": ["realm", "xlsx", "conversor", "export"],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "exceljs": "^4.4.0",
+    "realm": "^20.2.0",
+    "csv-writer": "^1.6.0"
+  }
+}
