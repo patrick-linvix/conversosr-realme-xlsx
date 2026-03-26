@@ -4,24 +4,28 @@ const path = require("path");
 const fs = require("fs");
 
 // ─── CONFIGURAÇÃO ────────────────────────────────────────────────────────────
-const REALM_PATH = "./caixa1.realm";
+const REALM_FILE = "T2.realm"; // apenas o nome do arquivo
 
 const DATA_INICIO = new Date("2026-02-01T00:00:00");
 const DATA_FIM = new Date("2026-03-22T23:59:59");
 
 // Campo de data usado para filtrar (null = sem filtro)
-const CAMPO_DATA = "criado_em";
+const CAMPO_DATA = null;
 
 // Collections para exportar (null = exporta TODAS automaticamente)
 const COLLECTIONS = null;
 // const COLLECTIONS = ["venda", "produto"]; // ou especifique manualmente
 // ─────────────────────────────────────────────────────────────────────────────
 
-const LOGS_DIR = "./logs";
-const RESULT_DIR = "./result";
+const REALM_DIR  = "./repository/realm-data"; // banco + arquivos gerados pelo Realm
+const LOGS_DIR   = "./logs";                  // logs de execução
+const RESULT_DIR = "./result";                // xlsx final
+
+const REALM_PATH = path.join(REALM_DIR, REALM_FILE);
 
 // ─── LOGGER ──────────────────────────────────────────────────────────────────
 function criarLogger() {
+  fs.mkdirSync(REALM_DIR, { recursive: true });
   fs.mkdirSync(LOGS_DIR, { recursive: true });
   fs.mkdirSync(RESULT_DIR, { recursive: true });
 
@@ -79,6 +83,24 @@ function estiloAlternado(row, idx) {
     cell.font = { name: "Arial", size: 9 };
     cell.alignment = { vertical: "middle", wrapText: false };
   });
+}
+
+// ─── LISTAR ARQUIVOS DO REALM-DATA ───────────────────────────────────────────
+function listarArquivosRealmData(log) {
+  try {
+    const arquivos = fs.readdirSync(REALM_DIR);
+    if (arquivos.length === 0) {
+      log.info("  (pasta realm-data vazia)");
+      return;
+    }
+    arquivos.forEach((f) => {
+      const stat = fs.statSync(path.join(REALM_DIR, f));
+      const kb = (stat.size / 1024).toFixed(1);
+      log.info(`  ${f}  (${kb} KB)`);
+    });
+  } catch (e) {
+    log.warn(`Não foi possível listar realm-data: ${e.message}`);
+  }
 }
 
 // ─── EXPORTAR UMA COLLECTION ─────────────────────────────────────────────────
@@ -157,36 +179,33 @@ async function exportarCollection(realm, nomeCollection, workbook, log) {
   return total;
 }
 
-// ─── MAIN ─────────────────────────────────────────────────────────────────────
+// ─── MAIN ────────────────────────────────────────────────────────────────────
 async function main() {
   const log = criarLogger();
   log.info("═══════════════════════════════════════════════");
   log.info("  Conversor Realm → XLSX iniciado");
-  log.info(`  Arquivo Realm: ${path.resolve(REALM_PATH)}`);
+  log.info(`  Banco:   ${path.resolve(REALM_PATH)}`);
+  log.info(`  Logs:    ${path.resolve(LOGS_DIR)}`);
+  log.info(`  Result:  ${path.resolve(RESULT_DIR)}`);
   if (CAMPO_DATA) {
-    log.info(`  Filtro: ${DATA_INICIO.toISOString()} até ${DATA_FIM.toISOString()}`);
+    log.info(`  Filtro:  ${DATA_INICIO.toISOString()} → ${DATA_FIM.toISOString()}`);
   } else {
-    log.info("  Sem filtro de data (exportando tudo)");
+    log.info("  Filtro:  nenhum (exportando todos os registros)");
   }
   log.info("═══════════════════════════════════════════════");
 
-  // Mover arquivos auxiliares do Realm para logs/
-  const realmBase = REALM_PATH.replace(/\.realm$/, "");
-  const auxiliares = [`${realmBase}.realm.lock`, `${realmBase}.realm.note`, `${realmBase}.realm.management`];
-  auxiliares.forEach((f) => {
-    if (fs.existsSync(f)) {
-      const dest = path.join(LOGS_DIR, path.basename(f));
-      try {
-        fs.copyFileSync(f, dest);
-        log.info(`Arquivo auxiliar copiado para logs/: ${path.basename(f)}`);
-      } catch (e) {
-        log.warn(`Não foi possível copiar ${path.basename(f)}: ${e.message}`);
-      }
-    }
-  });
+  // Verificar se o banco existe antes de abrir
+  if (!fs.existsSync(REALM_PATH)) {
+    log.error(`Banco não encontrado: ${path.resolve(REALM_PATH)}`);
+    log.error(`Coloque o arquivo "${REALM_FILE}" dentro de "${REALM_DIR}/" e tente novamente.`);
+    log.fechar();
+    process.exit(1);
+  }
 
   let realm;
   try {
+    // O Realm gera .lock, .management etc. automaticamente ao lado do .realm
+    // Como REALM_PATH aponta para realm-data/, tudo fica contido lá
     realm = await Realm.open({ path: REALM_PATH });
     log.info("Banco Realm aberto com sucesso.");
   } catch (err) {
@@ -195,12 +214,16 @@ async function main() {
     process.exit(1);
   }
 
+  // Listar arquivos presentes em realm-data/ (banco + auxiliares gerados)
+  log.info(`Arquivos em ${REALM_DIR}/:`);
+  listarArquivosRealmData(log);
+
   // Descobrir collections
   const todasCollections = realm.schema.map((s) => s.name);
-  log.info(`Collections encontradas no banco: ${todasCollections.join(", ")}`);
+  log.info(`Collections no banco: ${todasCollections.join(", ")}`);
 
   const collectionsParaExportar = COLLECTIONS ?? todasCollections;
-  log.info(`Collections a exportar: ${collectionsParaExportar.join(", ")}`);
+  log.info(`Exportando: ${collectionsParaExportar.join(", ")}`);
 
   const workbook = new ExcelJS.Workbook();
   workbook.creator = "Conversor Realm";
@@ -246,7 +269,7 @@ async function main() {
   log.info("═══════════════════════════════════════════════");
   log.info(`Total de registros exportados: ${totalGeral}`);
   log.info(`Arquivo gerado: ${path.resolve(outputPath)}`);
-  log.info(`Log salvo em: ${path.resolve(log.logFile)}`);
+  log.info(`Log salvo em:   ${path.resolve(log.logFile)}`);
   log.info("Concluído com sucesso!");
   log.info("═══════════════════════════════════════════════");
   log.fechar();
